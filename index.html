@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Local AI Video Subtitle Editor</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="max-w-7xl mx-auto p-3 md:p-5" id="app">
+  <!-- HEADER -->
+  <header class="flex flex-wrap items-center justify-between gap-2 mb-4">
+    <h1 class="text-xl font-bold flex items-center gap-2"><i class="fas fa-film text-blue-400"></i> Subtitle AI <span class="text-sm font-normal text-gray-400">(Cina → Indonesia)</span></h1>
+    <div class="flex flex-wrap gap-2">
+      <button class="btn btn-primary" onclick="document.getElementById('videoInput').click()"><i class="fas fa-video mr-1"></i> Buka Video</button>
+      <input type="file" id="videoInput" accept="video/*" class="hidden" onchange="loadVideo(event)">
+      
+      <button class="btn btn-success" onclick="document.getElementById('audioInput').click()"><i class="fas fa-music mr-1"></i> Upload MP3</button>
+      <input type="file" id="audioInput" accept=".mp3,.wav,.m4a,.aac,.ogg" class="hidden" onchange="loadAudio(event)">
+      <button class="btn btn-outline" onclick="importSRT()"><i class="fas fa-file-import mr-1"></i> Import SRT</button>
+      <button class="btn btn-outline" onclick="exportSRT('original')"><i class="fas fa-download mr-1"></i> Export SRT</button>
+      <button class="btn btn-primary" onclick="exportSRT('translation')"><i class="fas fa-language mr-1"></i> Export SRT Translation</button>
+      <button class="btn btn-outline" onclick="saveProject()"><i class="fas fa-save mr-1"></i> Save</button>
+      <button class="btn btn-outline" onclick="loadProject()"><i class="fas fa-folder-open mr-1"></i> Load</button>
+      <button class="btn btn-outline" onclick="copyJSON()"><i class="fas fa-code mr-1"></i> Copy JSON</button>
+      <button class="btn btn-purple" id="copyWithPromptBtn" onclick="copyJSONWithPrompt()"><i class="fas fa-robot mr-1"></i> Copy + Prompt AI</button>
+    </div>
+  </header>
+
+  <!-- MAIN LAYOUT -->
+  <div class="grid md:grid-cols-5 gap-4">
+    <!-- LEFT: Video + timeline -->
+    <div class="md:col-span-3 space-y-3">
+      <div class="card video-container">
+        <video id="videoPlayer" controls playsinline preload="metadata"></video>
+        
+        <div id="modeIndicator" class="mode-indicator hidden">
+          <i class="fas fa-music"></i> <span id="modeText">Audio Mode</span>
+        </div>
+        
+        <div id="subtitleOverlay" class="subtitle-overlay"><span id="overlayText">[Subtitle]</span></div>
+        <div class="flex flex-wrap items-center gap-2 p-2 bg-[#141b26] text-sm">
+          <button onclick="togglePlay()" class="btn btn-sm"><i class="fas fa-play" id="playIcon"></i></button>
+          <span id="timeDisplay" class="text-xs font-mono">00:00 / 00:00</span>
+          <select id="speedControl" onchange="setSpeed(this.value)" class="bg-[#0f151e] border border-[#2d3748] rounded-lg px-2 py-1 text-xs">
+            <option value="0.5">0.5x</option><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option>
+          </select>
+          <button class="btn btn-sm btn-outline" onclick="setCurrentTime()"><i class="fas fa-clock mr-1"></i> Set Waktu</button>
+          <span class="text-xs text-gray-400 ml-auto">Overlay:</span>
+          <button class="btn btn-sm" onclick="setOverlay('original')">Original</button>
+          <button class="btn btn-sm" onclick="setOverlay('translation')">Translation</button>
+          <button class="btn btn-sm btn-primary" onclick="setOverlay('both')">Both</button>
+        </div>
+      </div>
+
+      <!-- Active Segment Bar (sticky) -->
+      <div id="activeSegBar" class="card sticky top-2 z-20 flex items-center gap-2"
+           style="background:#1a2740; border-left:4px solid #60a5fa;">
+        <button id="activeSegBtn" class="btn btn-sm btn-primary flex-1 text-left"
+                onclick="jumpToActiveSegment()">
+          <i class="fas fa-bullseye mr-1"></i>
+          <span id="activeSegLabel">Tidak ada segmen aktif</span>
+        </button>
+        <button class="btn btn-sm btn-outline" onclick="focusActiveTranslation()"
+                title="Fokus ke input terjemahan">
+          <i class="fas fa-pen"></i>
+        </button>
+      </div>
+            
+      <div class="card">
+        <div class="flex justify-between items-center mb-1"><span class="text-xs font-semibold">Timeline Segmen</span><span id="segCount" class="text-xs text-gray-400">0 segmen</span></div>
+        <div id="timelineContainer" class="timeline"></div>
+      </div>
+      
+    </div>
+
+    <!-- RIGHT: Tabs -->
+    <div class="md:col-span-2 space-y-3">
+      <div class="card">
+        <div class="flex border-b border-[#2d3748] mb-2">
+          <button class="tab-btn active" data-tab="step1" onclick="switchTab('step1')"><i class="fas fa-edit mr-1"></i> Step 1: Segmentasi</button>
+          <button class="tab-btn" data-tab="step2" onclick="switchTab('step2')"><i class="fas fa-language mr-1"></i> Step 2: Terjemahan</button>
+        </div>
+        
+        <!-- Step 1 -->
+        <div id="step1Panel">
+          <!-- OPSI AUTO -->
+          <div class="api-section auto-box">
+            <div class="label text-green-400">
+              <i class="fas fa-robot mr-1"></i> ⚡ Auto Split dari Whisper (FULL)
+            </div>
+            <div class="flex flex-wrap gap-2 items-center">
+              <button class="btn btn-success flex-1" onclick="autoTranscribeFull()" id="autoTranscribeBtn">
+                <i class="fas fa-magic mr-1"></i> Transkrip FULL & Buat Segmen
+              </button>
+              <span class="text-xs text-gray-400">1x request</span>
+            </div>
+            <div class="text-xs text-gray-400 mt-1 flex flex-wrap items-center gap-2">
+              <span>⏱️ Durasi: <span id="videoDurationDisplay">-</span></span>
+              <span>|</span>
+              <span>🧠 Whisper otomatis deteksi batas kalimat</span>
+            </div>
+            <div id="autoProgress" class="text-xs mt-1 hidden"></div>
+            
+            <div class="tip-box text-xs text-gray-300 mt-2">
+              <i class="fas fa-lightbulb text-yellow-400 mr-1"></i>
+              Tips: Video hingga ~15 menit bisa langsung diproses. Audio otomatis dioptimasi (mono + 16kHz) agar ukuran kecil.
+            </div>
+          </div>
+
+          <div class="border-t border-[#2d3748] my-3"></div>
+
+          <!-- OPSI MANUAL -->
+          <div>
+            <div class="label text-blue-400">
+              <i class="fas fa-hand-pointer mr-1"></i> Opsi Manual (Edit per Segmen)
+            </div>
+            <div class="flex flex-wrap gap-2 mb-3">
+              <button class="btn btn-sm btn-primary" onclick="addSegment()"><i class="fas fa-plus mr-1"></i> Tambah</button>
+              <button class="btn btn-sm btn-outline" onclick="splitSegment()"><i class="fas fa-cut mr-1"></i> Split</button>
+              <button class="btn btn-sm btn-outline" onclick="mergeSegments()"><i class="fas fa-object-group mr-1"></i> Merge</button>
+              <button class="btn btn-sm btn-danger" onclick="deleteSelected()"><i class="fas fa-trash mr-1"></i> Hapus</button>
+              <button class="btn btn-sm btn-success" onclick="transcribeSelected()"><i class="fas fa-microphone mr-1"></i> Transkripsi</button>
+            </div>
+            <!-- RE-SPLIT OPTIONS -->
+            <div class="api-section" style="border-color:#4c1d95; background:#1a0a2e; margin-bottom:8px;">
+              <div class="label" style="color:#a78bfa;">✂️ Re-Split Segmen Panjang</div>
+              <div class="flex gap-2 flex-wrap mt-1">
+                <button class="btn btn-sm btn-purple flex-1" id="aiReSplitAudioBtn" onclick="aiReSplitSelected()" title="Kirim ulang audio ke Whisper — timestamp akurat tapi hasil mungkin mirip split pertama">
+                  <i class="fas fa-microphone mr-1"></i> by Audio <span class="text-[10px] opacity-70">(Whisper)</span>
+                </button>
+                <button class="btn btn-sm flex-1" id="aiReSplitTextBtn" onclick="aiReSplitByText()" title="LLM pisahkan kalimat dari teks yang ada — cepat, hemat, cocok untuk hasil Whisper" style="background:#0e7490; color:white;">
+                  <i class="fas fa-align-left mr-1"></i> by Text <span class="text-[10px] opacity-70">(LLM)</span>
+                </button>
+              </div>
+              <div class="text-[10px] text-gray-500 mt-1">
+                <b style="color:#a78bfa;">Audio:</b> akurat tapi mungkin sama · <b style="color:#22d3ee;">Text:</b> cepat &amp; hemat, bagi proporsional
+              </div>
+            <button class="btn btn-sm btn-primary" onclick="selectAllSegments(true)"><i class="fas fa-check-double mr-1"></i> Pilih Semua</button>
+            <button class="btn btn-sm btn-outline" onclick="selectAllSegments(false)"><i class="fas fa-times mr-1"></i> Batal</button>
+            </div>
+            <div id="aiReSplitProgress" class="text-xs mb-2 hidden"></div>
+            
+            <!-- ===== BAHASA SUMBER + API KEY ===== -->
+            <div class="api-section">
+              <div class="label"><i class="fas fa-globe mr-1"></i> Bahasa Sumber Audio</div>
+              <select id="sourceLanguageSelect"
+                      class="api-select rounded-lg p-1 text-sm w-full mb-2"
+                      onchange="setSourceLanguage(this.value)">
+                <option value="zh" selected>&#127464;&#127475; Mandarin (default)</option>
+                <option value="en">&#127468;&#127463; English</option>
+                <option value="id">&#127470;&#127465; Indonesia</option>
+                <option value="ja">&#127471;&#127485; Jepang</option>
+<option value="ar">&#127466;&#127479; Arab</option>
+<option value="ko">&#127472;&#127479; Korea</option>
+
+              </select>
+              <div class="text-xs text-gray-500 mb-2">Bahasa yang dideteksi Whisper. Mandarin tetap default.</div>
+
+              <div class="label"><i class="fas fa-microphone mr-1"></i> API Key Transkripsi (Groq Whisper)</div>
+              <input id="transcribeApiKey" type="password" placeholder="Masukkan Groq API Key" class="text-sm" />
+              <div class="text-xs text-gray-500 mt-1">Dapatkan gratis di <a href="https://console.groq.com" target="_blank" class="text-blue-400">console.groq.com</a></div>
+            </div>
+            
+            <div id="segmentList" class="max-h-[300px] overflow-y-auto space-y-1 pr-1"></div>
+          </div>
+        </div>
+        
+        <!-- Step 2 -->
+        <div id="step2Panel" class="hidden">
+          <div class="flex flex-wrap gap-2 mb-2">
+            <button class="btn btn-sm btn-primary" onclick="selectAllSegments(true)"><i class="fas fa-check-double mr-1"></i> Pilih Semua</button>
+            <button class="btn btn-sm btn-outline" onclick="selectAllSegments(false)"><i class="fas fa-times mr-1"></i> Batal</button>
+            <button class="btn btn-sm btn-outline" onclick="selectEmptyTranslations()">
+              <i class="fas fa-sync mr-1"></i> ↻ Pilih Segmen Kosong/Error
+            </button>
+          </div>
+          
+          <div class="api-section">
+            <div class="label"><i class="fas fa-language mr-1"></i> API Key Terjemahan</div>
+            <div class="flex gap-2">
+              <select id="translateApiSelect" class="api-select rounded-lg p-1 text-sm flex-1">
+                <option value="qwen">Qwen 3.8B</option>
+                <option value="groq">Groq (LLM)</option>
+                <option value="openrouter">OpenRouter</option>
+              </select>
+              <input id="translateApiKey" type="password" placeholder="API Key" class="text-sm flex-1" />
+            </div>
+          </div>
+          
+          <button class="btn btn-primary w-full" id="translateBtn" onclick="translateSelected()"><i class="fas fa-language mr-1"></i> Terjemahkan yang Dipilih</button>
+          <div id="translationStatus" class="text-xs mt-2"></div>
+        </div>
+      </div>
+      <div class="flex gap-2">
+        <button class="btn btn-outline flex-1" onclick="exportSRT('original')"><i class="fas fa-file-alt mr-1"></i> Original SRT</button>
+        <button class="btn btn-primary flex-1" onclick="exportSRT('translation')"><i class="fas fa-file-export mr-1"></i> Translation SRT</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== JSON PREVIEW ===== -->
+  <div class="card mt-4">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+      <span class="text-xs font-semibold whitespace-nowrap"><i class="fas fa-code mr-1 text-green-400"></i> Preview JSON</span>
+
+      <div class="flex items-center gap-1 flex-wrap">
+        <button
+          id="jsonSwitchAB"
+          onclick="setJsonDisplayMode('original_first')"
+          class="json-switch-btn active-switch text-[11px] px-3 py-1 rounded-full border border-[#3b82f6] bg-[#1e3a5f] text-blue-300 font-semibold transition-all cursor-pointer"
+        >Transkrip → Terjemahan</button>
+        <button
+          id="jsonSwitchBA"
+          onclick="setJsonDisplayMode('translation_first')"
+          class="json-switch-btn text-[11px] px-3 py-1 rounded-full border border-[#3b465c] bg-transparent text-gray-400 font-semibold transition-all cursor-pointer"
+        >Terjemahan → Transkrip</button>
+      </div>
+
+      <div class="flex gap-2 flex-shrink-0">
+        <button class="btn btn-xs btn-outline" onclick="copyJSON()"><i class="fas fa-copy mr-1"></i> Copy JSON</button>
+        <button class="btn btn-xs btn-purple" onclick="copyJSONWithPrompt()"><i class="fas fa-robot mr-1"></i> + Prompt AI</button>
+      </div>
+    </div>
+    <div id="jsonPreview" class="json-preview text-gray-400">[ Belum ada segmen ]</div>
+  </div>
+</div>
+
+<!-- ===== MODAL PROMPT PREVIEW ===== -->
+<div id="promptModal" class="modal-overlay hidden">
+  <div class="modal-box">
+    <div class="flex items-center justify-between mb-3">
+      <h2 class="font-bold text-base flex items-center gap-2">
+        <i class="fas fa-robot text-purple-400"></i> Copy JSON + Prompt AI
+      </h2>
+      <button onclick="closePromptModal()" class="btn btn-sm btn-outline"><i class="fas fa-times"></i></button>
+    </div>
+    
+    <p class="text-xs text-gray-400 mb-3">
+      Berikut isi yang akan dicopy ke clipboard — JSON subtitle kamu + prompt instruksi lengkap untuk AI (Claude, ChatGPT, dll):
+    </p>
+    
+    <div id="promptModalPreview" class="prompt-preview mb-3"></div>
+    
+    <div class="flex gap-2 flex-wrap">
+      <button id="confirmCopyBtn" class="btn btn-purple flex-1" onclick="confirmCopyWithPrompt()">
+        <i class="fas fa-copy mr-1"></i> Copy ke Clipboard
+      </button>
+      <button class="btn btn-outline" onclick="closePromptModal()">Tutup</button>
+    </div>
+    
+    <div id="promptCopyStatus" class="text-xs mt-2"></div>
+    
+    <div class="tip-box mt-3 text-xs text-gray-300">
+      <i class="fas fa-info-circle text-blue-400 mr-1"></i>
+      <strong>Cara pakai:</strong> Copy → Buka Claude/ChatGPT → Paste → Kirim. AI akan terjemahkan, sensor konten sensitif, dan buatkan judul + deskripsi + tagar untuk kontenmu.
+    </div>
+  </div>
+</div>
+
+<script src="script.js"></script>
+</body>
+</html>
